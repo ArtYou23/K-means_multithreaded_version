@@ -90,40 +90,6 @@ class KMeans {
             };
         std::vector<Cluster> clusters;
         int k;
-        int current_iteration = 0;
-    
-        void savePlotData() {
-            std::string filename = "iteration_" + std::to_string(current_iteration) + ".dat";
-            std::string full_path = "C:/Users/ArtAcerNitro5/VisualStudioCode/OS/Laba_OS_2/" + filename;
-
-            std::ofstream file(full_path);
-
-            if (!file) {
-                return;
-            }
-        
-            // Сохраняем центроиды отдельным блоком
-            file << "# Centroids for iteration " << current_iteration << "\n";
-            for (int i = 0; i < clusters.size(); i++) {
-                file << clusters[i].getCentroid().getX() << " " 
-                     << clusters[i].getCentroid().getY() << " " 
-                     << i << "\n";
-            }
-            file << "\n\n";
-        
-            // Сохраняем точки кластеров
-            for (int i = 0; i < clusters.size(); i++) {
-                file << "# Cluster " << i << " points\n";
-
-                for (const Point* point : clusters[i].getPoints()) {
-                    file << point->getX() << " " << point->getY() << " " << i << "\n";
-                }
-                file << "\n\n";
-            }
-
-            file.close();
-        }
-
     public:
         KMeans(int k, unsigned int seed = 23) : k(k) {
             std::srand(seed);
@@ -173,22 +139,19 @@ class KMeans {
     
         void run(int max_iterations = 30) {
             for (int iter = 0; iter < max_iterations; iter++) {
-                current_iteration = iter + 1;
                 ToClusters();
-
-                savePlotData();
-
+            
                 for (Cluster& cluster : clusters) {
                     cluster.updateCentroid();
                 }
-
-                std::cout << "Итерация " << current_iteration << std::endl;
+            
+                std::cout << "Итерация " << iter + 1 << std::endl;
                 if (hasConverged()) {
-                    std::cout << "Алгоритм сошелся на итерации " << current_iteration << std::endl;
+                    std::cout << "Алгоритм сошелся на итерации " << iter + 1 << std::endl;
                     break;
                 }
             }
-}
+        }
 
     void printResults() {
         for (int i = 0; i < clusters.size(); i++) {

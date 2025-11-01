@@ -1,0 +1,17 @@
+# C++ 
+*.exe
+*.o
+*.obj
+*.dat
+*.png
+build/
+Release/
+Debug/
+*.vcxproj
+*.sln
+CMakeFiles/
+*.log
+
+# Данные визуализации
+iteration_*.dat
+cluster_*.png

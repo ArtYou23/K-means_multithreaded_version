@@ -7,6 +7,10 @@
 #include <cstdlib>
 #include <ctime>
 #include <fstream> 
+#include <thread>
+#include <mutex>
+#include <chrono>
+#include <iomanip> 
 
 class Point {
     private:
@@ -22,9 +26,10 @@ class Point {
         void setCluster_id(int id) { cluster_id = id; }
 
         double distance(const Point &other) const {
-            return std::sqrt((x - other.x) * (x - other.x) + 
-                            (y - other.y) * (y - other.y));
-    }
+            double dist = std::sqrt((x - other.x) * (x - other.x) + 
+                                   (y - other.y) * (y - other.y));
+            return dist;
+        }
 };
 
 class Cluster {
@@ -90,9 +95,62 @@ class KMeans {
             };
         std::vector<Cluster> clusters;
         int k;
+        std::mutex clusters_mutex;
+
+        void generateLargeDataset(int size) {
+            dataset.reserve(size);
+            for (int i = 0; i < size; i++) {
+                double x = static_cast<double>(rand() % 1000) / 10.0; 
+                double y = static_cast<double>(rand() % 1000) / 10.0;
+                dataset.emplace_back(x, y);
+            }
+        }
+        
+        void processChunk(int start, int end) {
+            for (int i = start; i < end; i++) {
+                Point& point = dataset[i];
+            
+                double min_distance = std::numeric_limits<double>::max();
+                int nearest_cluster_id = -1;
+            
+                for (Cluster& cluster : clusters) {
+                    double distance = point.distance(cluster.getCentroid());
+                    if (distance < min_distance) {
+                        min_distance = distance;
+                        nearest_cluster_id = cluster.getId();
+                    }
+                }
+                point.setCluster_id(nearest_cluster_id);
+                {
+                    std::lock_guard<std::mutex> lock(clusters_mutex);
+                    clusters[nearest_cluster_id].addPoint(&point);
+                }
+            }
+        }
+
+        void processChunkLocal(int start, int end, std::vector<std::vector<Point*>>& local_points) {
+            for (int i = start; i < end; i++) {
+                Point& point = dataset[i];
+                
+                double min_distance = std::numeric_limits<double>::max();
+                int nearest_cluster_id = -1;
+            
+                for (Cluster& cluster : clusters) {
+                    double distance = point.distance(cluster.getCentroid());
+                    if (distance < min_distance) {
+                        min_distance = distance;
+                        nearest_cluster_id = cluster.getId();
+                    }
+                }
+                point.setCluster_id(nearest_cluster_id);
+                local_points[nearest_cluster_id].push_back(&point);
+            }
+        }
+
     public:
-        KMeans(int k, unsigned int seed = 23) : k(k) {
+        KMeans(int k, unsigned int seed = 23, int dataset_size = 10000000) : k(k) {
             std::srand(seed);
+            generateLargeDataset(dataset_size); 
             initCentroids(k);
         }
 
@@ -124,6 +182,36 @@ class KMeans {
                 clusters[idx].addPoint(&point);
             }
         }
+
+        void ToClustersParallel(int num_threads) {
+            for (Cluster &cluster : clusters) {
+                cluster.clearPoints();
+            }
+            std::vector<std::vector<std::vector<Point*>>> thread_results(num_threads);
+            for (auto& result : thread_results) {
+                result.resize(clusters.size());
+            }
+            std::vector<std::thread> threads;
+            int chunk_size = dataset.size() / num_threads;
+        
+            for (int i = 0; i < num_threads; i++) {
+                int start = i * chunk_size;
+                int end = (i == num_threads - 1) ? dataset.size() : (i + 1) * chunk_size;
+                threads.emplace_back([this, start, end, &thread_results, i]() {
+                    this->processChunkLocal(start, end, thread_results[i]);
+                });
+            }
+            for (auto& thread : threads) {
+                thread.join();
+            }
+            for (int thread_id = 0; thread_id < num_threads; thread_id++) {
+                for (int cluster_id = 0; cluster_id < clusters.size(); cluster_id++) {
+                    for (Point* point : thread_results[thread_id][cluster_id]) {
+                        clusters[cluster_id].addPoint(point);
+                    }
+                }
+            }
+        }
     
         bool hasConverged(double epsilon = 0.1) {
             for (Cluster& cluster : clusters) {
@@ -137,9 +225,16 @@ class KMeans {
             return true;
         }
     
-        void run(int max_iterations = 30) {
+        void run(int max_iterations = 30, int num_threads = 1) {
+
+            auto start_time = std::chrono::high_resolution_clock::now();
+
             for (int iter = 0; iter < max_iterations; iter++) {
-                ToClusters();
+                if (num_threads > 1) {
+                    ToClustersParallel(num_threads);
+                } else {
+                    ToClusters();
+                }
             
                 for (Cluster& cluster : clusters) {
                     cluster.updateCentroid();
@@ -151,21 +246,63 @@ class KMeans {
                     break;
                 }
             }
+
+            auto end_time = std::chrono::high_resolution_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
+    
+            std::cout << "Время выполнения: " << duration.count() << " мс (" 
+                      << num_threads << " потоков)" << std::endl;
+
         }
 
-    void printResults() {
-        for (int i = 0; i < clusters.size(); i++) {
-            std::cout << "Кластер " << i << " (центроид: " 
-                      << clusters[i].getCentroid().getX() << ", " 
-                      << clusters[i].getCentroid().getY() << "): " 
-                      << clusters[i].getQuantity() << " точек" << std::endl;
+        void printResults() {
+            for (int i = 0; i < clusters.size(); i++) {
+                std::cout << "Кластер " << i << " (центроид: " 
+                        << clusters[i].getCentroid().getX() << ", " 
+                        << clusters[i].getCentroid().getY() << "): " 
+                        << clusters[i].getQuantity() << " точек" << std::endl;
+            }
         }
-    }
 };
 
 int main() {
-    KMeans kmeans(4);
-    kmeans.run();
-    kmeans.printResults();
+    std::cout << "=== ТЕСТ НА 10,000,000 ТОЧЕК ===" << std::endl;
+    std::cout << "Доступно ядер: " << std::thread::hardware_concurrency() << std::endl;
+    
+    std::vector<int> thread_counts = {1, 2, 4, 8, 12, 16, 20};
+    std::vector<long long> times;
+    
+    for (int threads : thread_counts) {
+        std::cout << "\n--- " << threads << " поток(ов) ---" << std::endl;
+        
+        auto start = std::chrono::high_resolution_clock::now();
+        
+        KMeans kmeans(30, 23, 10000000);
+        kmeans.run(1000, threads);
+        
+        auto end = std::chrono::high_resolution_clock::now();
+        auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+        
+        times.push_back(duration.count());
+        std::cout << "Время: " << duration.count() << " мс" << std::endl;
+    }
+    
+    std::cout << "\n=== РЕЗУЛЬТАТЫ ===" << std::endl;
+    for (size_t i = 0; i < thread_counts.size(); i++) {
+        double speedup = static_cast<double>(times[0]) / times[i];
+        double efficiency = (speedup / thread_counts[i]) * 100.0;
+        std::cout << thread_counts[i] << " потоков: " << times[i] << " мс, "
+                  << "ускорение: " << std::fixed << std::setprecision(2) << speedup << "x, "
+                  << "эффективность: " << std::setprecision(1) << efficiency << "%" << std::endl;
+    }
+    
     return 0;
 }
+
+/*
+cd .\build\ 
+cmake --build . --config Release  
+Release/run_file.exe
+cd ..
+gnuplot all_graphs.gnu
+*/

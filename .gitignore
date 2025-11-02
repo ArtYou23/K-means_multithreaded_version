@@ -1,5 +1,4 @@
-# C++ 
-*.exe
+ *.exe
 *.o
 *.obj
 *.dat
@@ -11,7 +10,7 @@ Debug/
 *.sln
 CMakeFiles/
 *.log
-
-# Данные визуализации
 iteration_*.dat
 cluster_*.png
+*.user
+.DS_Store
